@@ -1,6 +1,6 @@
 // Supabase connection
-const SUPABASE_URL = 'https://bchvcxkocdlrkkzivuun.supabase.co';
-const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJjaHZjeGtvY2Rscmtreml2dXVuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcyODA3NjksImV4cCI6MjA5Mjg1Njc2OX0.oyfzu_VNk9nZocRcq02JTmxdgQEi3BqclZEKgHwqF5U';
+const SUPABASE_URL = 'https://uuxzqpppblrwamevdbbl.supabase.co';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV1eHpxcHBwYmxyd2FtZXZkYmJsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMTY0MTUsImV4cCI6MjA5NTg5MjQxNX0.5krTDKSbqZE_4Tq5HztObDcqMASTltg_lNGZzK33dLQ';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
 
 // Clock
@@ -395,27 +395,47 @@ function updateDonutChart() {
 // Fetch NCMC data from database
 async function fetchNCMCData() {
   try {
-    const { data: mission, error: missionError } = await sb
+    const { data: missions, error: missionError } = await sb
       .from('missions')
-      .select('id')
-      .eq('code', 'NCMC')
-      .single();
+      .select('id, code, name');
 
-    if (missionError || !mission) {
-      console.error('Error fetching NCMC mission:', missionError);
+    if (missionError) {
+      console.error('DB Error - missions:', missionError.message);
+      initializeWithFallbackData();
+      return;
+    }
+
+    console.log('missions table rows:', JSON.stringify(missions));
+
+    if (!missions || missions.length === 0) {
+      console.error('missions table is empty');
+      initializeWithFallbackData();
+      return;
+    }
+
+    // Try exact match first, then case-insensitive
+    let mission = missions.find(m => m.code === 'NCMC');
+    if (!mission) mission = missions.find(m => m.code && m.code.toUpperCase() === 'NCMC');
+    if (!mission) mission = missions.find(m => m.name && m.name.toUpperCase().includes('NORTH CENTRAL'));
+
+    if (!mission) {
+      console.error('NCMC not found. All missions:', missions.map(m => `id=${m.id} code=${m.code} name=${m.name}`).join(' | '));
       initializeWithFallbackData();
       return;
     }
 
     NCMC_MISSION_ID = mission.id;
+    console.log('Found NCMC mission:', mission);
 
     const { data: districts, error: districtError } = await sb
       .from('districts')
       .select('id')
       .eq('mission_id', NCMC_MISSION_ID);
 
+    console.log('districts for NCMC:', districts?.length, districtError?.message);
+
     if (districtError || !districts || districts.length === 0) {
-      console.error('Error fetching districts:', districtError);
+      console.error('No districts for mission_id', NCMC_MISSION_ID);
       initializeWithFallbackData();
       return;
     }
@@ -427,8 +447,10 @@ async function fetchNCMCData() {
       .select('id')
       .in('district_id', districtIds);
 
+    console.log('churches:', churches?.length, churchError?.message);
+
     if (churchError || !churches || churches.length === 0) {
-      console.error('Error fetching churches:', churchError);
+      console.error('No churches found');
       initializeWithFallbackData();
       return;
     }
@@ -447,65 +469,64 @@ async function fetchNCMCData() {
       .in('church_id', churchIds)
       .order('year', { ascending: true });
 
+    console.log('tithes:', tithes?.length, titheError?.message);
+    console.log('offerings:', offerings?.length, offerError?.message);
+
     if ((titheError && offerError) || (!tithes && !offerings)) {
-      console.error('Error fetching data:', titheError, offerError);
+      console.error('No tithes/offerings found');
       initializeWithFallbackData();
       return;
     }
 
     const yearlyData = {};
-
     if (tithes && tithes.length > 0) {
       tithes.forEach(t => {
         const year = String(t.year);
-        if (!yearlyData[year]) {
-          yearlyData[year] = { tithe: 0, offering: 0, target: 0 };
-        }
+        if (!yearlyData[year]) yearlyData[year] = { tithe: 0, offering: 0, target: 0 };
         yearlyData[year].tithe += parseFloat(t.amount || 0);
         yearlyData[year].target += parseFloat(t.budget || 0);
       });
     }
-
     if (offerings && offerings.length > 0) {
       offerings.forEach(o => {
         const year = String(o.year);
-        if (!yearlyData[year]) {
-          yearlyData[year] = { tithe: 0, offering: 0, target: 0 };
-        }
+        if (!yearlyData[year]) yearlyData[year] = { tithe: 0, offering: 0, target: 0 };
         yearlyData[year].offering += parseFloat(o.amount || 0);
       });
     }
 
     if (Object.keys(yearlyData).length === 0) {
-      console.log('No data found, using fallback');
+      console.warn('yearlyData is empty after processing');
       initializeWithFallbackData();
       return;
     }
 
     const years = Object.keys(yearlyData).sort();
-    ALL_YEARS = years;
-    ALL_TITHE = years.map(y => yearlyData[y].tithe);
-    ALL_OFFER = years.map(y => yearlyData[y].offering);
+    ALL_YEARS  = years;
+    ALL_TITHE  = years.map(y => yearlyData[y].tithe);
+    ALL_OFFER  = years.map(y => yearlyData[y].offering);
     ALL_TARGET = years.map(y => yearlyData[y].target > 0 ? yearlyData[y].target : 1440000000);
 
-    console.log('Data loaded:', { years: ALL_YEARS, tithe: ALL_TITHE, offer: ALL_OFFER, target: ALL_TARGET });
-
+    console.log('LOADED:', { years: ALL_YEARS, tithe: ALL_TITHE, offer: ALL_OFFER });
     initializeCharts();
     updateCharts();
 
   } catch (error) {
-    console.error('Error fetching NCMC data:', error);
+    console.error('fetchNCMCData exception:', error);
     initializeWithFallbackData();
   }
 }
 
 function initializeWithFallbackData() {
-  ALL_YEARS = ['2022', '2023', '2024', '2025', '2026'];
-  ALL_TITHE = [8252589.02, 9457675.66, 11130410.64, 11693864.40, 9825342.95];
-  ALL_OFFER = [1089694.13, 1900086.56, 4054794.40, 6048374.90, 4189643.26];
-  ALL_TARGET = [7000000, 8000000, 9000000, 10000000, 10000000];
+  ALL_YEARS = [new Date().getFullYear().toString()];
+  ALL_TITHE = [0];
+  ALL_OFFER = [0];
+  ALL_TARGET = [0];
+  ['kpiTithe','kpiOffering','kpiTarget','kpiVariance','kpiCombined'].forEach(id => {
+    document.getElementById(id).textContent = '—';
+  });
+  console.warn('No data available from database.');
   initializeCharts();
-  updateCharts();
 }
 
 function initializeCharts() {

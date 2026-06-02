@@ -1,8 +1,8 @@
 const currency = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Supabase connection
-const SUPABASE_URL = 'https://bchvcxkocdlrkkzivuun.supabase.co';
-const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJjaHZjeGtvY2Rscmtreml2dXVuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcyODA3NjksImV4cCI6MjA5Mjg1Njc2OX0.oyfzu_VNk9nZocRcq02JTmxdgQEi3BqclZEKgHwqF5U';
+const SUPABASE_URL = 'https://uuxzqpppblrwamevdbbl.supabase.co';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV1eHpxcHBwYmxyd2FtZXZkYmJsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMTY0MTUsImV4cCI6MjA5NTg5MjQxNX0.5krTDKSbqZE_4Tq5HztObDcqMASTltg_lNGZzK33dLQ';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
 
 let NCMC_MISSION_ID = null;
@@ -13,14 +13,23 @@ let OFFERINGS_DATA = [];
 
 async function fetchNCMCData() {
   try {
-    const { data: mission, error: missionError } = await sb
+    const { data: missions, error: missionError } = await sb
       .from('missions')
-      .select('id')
-      .eq('code', 'NCMC')
-      .single();
+      .select('id, code, name');
 
-    if (missionError || !mission) {
-      console.error('Error fetching NCMC mission:', missionError);
+    if (missionError || !missions || missions.length === 0) {
+      console.error('missions error:', missionError?.message);
+      return;
+    }
+
+    console.log('Churches - missions:', JSON.stringify(missions));
+
+    let mission = missions.find(m => m.code === 'NCMC');
+    if (!mission) mission = missions.find(m => m.code && m.code.toUpperCase() === 'NCMC');
+    if (!mission) mission = missions.find(m => m.name && m.name.toUpperCase().includes('NORTH CENTRAL'));
+
+    if (!mission) {
+      console.error('NCMC not found. codes:', missions.map(m => m.code));
       return;
     }
 
@@ -32,12 +41,14 @@ async function fetchNCMCData() {
       .eq('mission_id', NCMC_MISSION_ID)
       .order('name');
 
-    if (districtError) {
-      console.error('Error fetching districts:', districtError);
+    console.log('Churches - districts:', districts?.length, districtError?.message);
+
+    if (districtError || !districts || districts.length === 0) {
+      console.error('No districts for NCMC mission_id', NCMC_MISSION_ID);
       return;
     }
 
-    DISTRICTS_DATA = districts || [];
+    DISTRICTS_DATA = districts;
     const districtIds = DISTRICTS_DATA.map(d => d.id);
 
     const { data: churches, error: churchError } = await sb
@@ -46,11 +57,11 @@ async function fetchNCMCData() {
       .in('district_id', districtIds)
       .order('name');
 
-    if (!churchError && churches) {
-      CHURCHES_DATA = churches;
-    }
+    console.log('Churches - churches:', churches?.length, churchError?.message);
+    if (!churchError && churches) CHURCHES_DATA = churches;
 
     const churchIds = CHURCHES_DATA.map(c => c.id);
+    if (churchIds.length === 0) { renderTables(); return; }
 
     const { data: tithes, error: titheError } = await sb
       .from('tithes')
@@ -58,9 +69,8 @@ async function fetchNCMCData() {
       .in('church_id', churchIds)
       .in('year', [2025, 2026]);
 
-    if (!titheError && tithes) {
-      TITHES_DATA = tithes;
-    }
+    console.log('Churches - tithes:', tithes?.length, titheError?.message);
+    if (!titheError && tithes) TITHES_DATA = tithes;
 
     const { data: offerings, error: offerError } = await sb
       .from('offerings')
@@ -68,24 +78,27 @@ async function fetchNCMCData() {
       .in('church_id', churchIds)
       .in('year', [2025, 2026]);
 
-    if (!offerError && offerings) {
-      OFFERINGS_DATA = offerings;
-    }
+    console.log('Churches - offerings:', offerings?.length, offerError?.message);
+    if (!offerError && offerings) OFFERINGS_DATA = offerings;
 
     renderTables();
 
   } catch (error) {
-    console.error('Error fetching NCMC data:', error);
+    console.error('fetchNCMCData error:', error);
   }
 }
 
 function renderTables() {
   const tithesBody = document.getElementById('tithesTableBody');
   const offeringsBody = document.getElementById('offeringsTableBody');
+  const tithesFoot = document.getElementById('tithesTfoot');
+  const offeringsFoot = document.getElementById('offeringsTfoot');
 
   if (DISTRICTS_DATA.length === 0) {
     tithesBody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:20px;">No data available</td></tr>';
     offeringsBody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;">No data available</td></tr>';
+    tithesFoot.innerHTML = `<tr class="tfoot-total"><td colspan="2">TOTAL TITHE INCOME</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0%</td><td>0</td></tr>`;
+    offeringsFoot.innerHTML = `<tr class="tfoot-total"><td colspan="2">TOTAL OFFERINGS</td><td>0.00</td><td>0.00</td><td>0.00</td><td>0%</td></tr>`;
     return;
   }
 
@@ -98,30 +111,22 @@ function renderTables() {
   });
 
   CHURCHES_DATA.forEach(church => {
-    if (districtTithes[church.district_id]) {
-      districtTithes[church.district_id].churches++;
-    }
+    if (districtTithes[church.district_id]) districtTithes[church.district_id].churches++;
   });
 
   TITHES_DATA.forEach(t => {
     const church = CHURCHES_DATA.find(c => c.id === t.church_id);
     if (church && districtTithes[church.district_id]) {
-      if (t.year === 2025) {
-        districtTithes[church.district_id].y2025 += parseFloat(t.amount || 0);
-      } else if (t.year === 2026) {
-        districtTithes[church.district_id].y2026 += parseFloat(t.amount || 0);
-      }
+      if (t.year === 2025) districtTithes[church.district_id].y2025 += parseFloat(t.amount || 0);
+      else if (t.year === 2026) districtTithes[church.district_id].y2026 += parseFloat(t.amount || 0);
     }
   });
 
   OFFERINGS_DATA.forEach(o => {
     const church = CHURCHES_DATA.find(c => c.id === o.church_id);
     if (church && districtOfferings[church.district_id]) {
-      if (o.year === 2025) {
-        districtOfferings[church.district_id].y2025 += parseFloat(o.amount || 0);
-      } else if (o.year === 2026) {
-        districtOfferings[church.district_id].y2026 += parseFloat(o.amount || 0);
-      }
+      if (o.year === 2025) districtOfferings[church.district_id].y2025 += parseFloat(o.amount || 0);
+      else if (o.year === 2026) districtOfferings[church.district_id].y2026 += parseFloat(o.amount || 0);
     }
   });
 
@@ -130,7 +135,6 @@ function renderTables() {
     const variancePct = district.y2025 > 0 ? ((variance / district.y2025) * 100).toFixed(0) : 0;
     const varianceClass = variance >= 0 ? 'pos' : 'neg';
     const pctClass = variancePct >= 0 ? 'pos' : 'neg';
-    
     return `<tr>
       <td>${index + 1}</td>
       <td class="district">${district.name}</td>
@@ -138,16 +142,30 @@ function renderTables() {
       <td>${currency.format(district.y2025)}</td>
       <td class="${varianceClass}">${variance >= 0 ? '' : '('}${currency.format(Math.abs(variance))}${variance >= 0 ? '' : ')'}</td>
       <td class="${pctClass}">${variancePct >= 0 ? '' : '('}${Math.abs(variancePct)}%${variancePct >= 0 ? '' : ')'}</td>
-      <td><button class="church-count-btn" onclick="openChurchModal('${district.name.replace(/'/g, "\\'")}')">${district.churches}</button></td>
+      <td><button class="church-count-btn" onclick="openChurchModal('${district.name.replace(/'/g, "\\'")}')"> ${district.churches}</button></td>
     </tr>`;
   }).join('');
+
+  const titheVals = Object.values(districtTithes);
+  const titheTotal2026 = titheVals.reduce((s, d) => s + d.y2026, 0);
+  const titheTotal2025 = titheVals.reduce((s, d) => s + d.y2025, 0);
+  const titheVariance = titheTotal2026 - titheTotal2025;
+  const titheVariancePct = titheTotal2025 > 0 ? ((titheVariance / titheTotal2025) * 100).toFixed(0) : 0;
+  const totalChurches = titheVals.reduce((s, d) => s + d.churches, 0);
+  tithesFoot.innerHTML = `<tr class="tfoot-total">
+    <td colspan="2">TOTAL TITHE INCOME</td>
+    <td>${currency.format(titheTotal2026)}</td>
+    <td>${currency.format(titheTotal2025)}</td>
+    <td class="${titheVariance >= 0 ? 'pos' : 'neg'}">${titheVariance >= 0 ? '' : '('}${currency.format(Math.abs(titheVariance))}${titheVariance >= 0 ? '' : ')'}</td>
+    <td class="${titheVariancePct >= 0 ? 'pos' : 'neg'}">${titheVariancePct >= 0 ? '' : '('}${Math.abs(titheVariancePct)}%${titheVariancePct >= 0 ? '' : ')'}</td>
+    <td>${totalChurches}</td>
+  </tr>`;
 
   offeringsBody.innerHTML = Object.values(districtOfferings).map((district, index) => {
     const variance = district.y2026 - district.y2025;
     const variancePct = district.y2025 > 0 ? ((variance / district.y2025) * 100).toFixed(0) : 0;
     const varianceClass = variance >= 0 ? 'pos' : 'neg';
     const pctClass = variancePct >= 0 ? 'pos' : 'neg';
-    
     return `<tr>
       <td>${index + 1}</td>
       <td class="district">${district.name}</td>
@@ -158,33 +176,18 @@ function renderTables() {
     </tr>`;
   }).join('');
 
-  // Populate tithes tfoot totals
-  const tTotal2026 = Object.values(districtTithes).reduce((s, d) => s + d.y2026, 0);
-  const tTotal2025 = Object.values(districtTithes).reduce((s, d) => s + d.y2025, 0);
-  const tVariance  = tTotal2026 - tTotal2025;
-  const tPct       = tTotal2025 > 0 ? ((tVariance / tTotal2025) * 100).toFixed(0) : 0;
-  const tTotalChurches = Object.values(districtTithes).reduce((s, d) => s + d.churches, 0);
-  const tVarClass  = tVariance >= 0 ? 'pos' : 'neg';
-  document.getElementById('tfootTithe2026').textContent    = currency.format(tTotal2026);
-  document.getElementById('tfootTithe2025').textContent    = currency.format(tTotal2025);
-  document.getElementById('tfootTitheVariance').textContent = (tVariance >= 0 ? '' : '(') + currency.format(Math.abs(tVariance)) + (tVariance >= 0 ? '' : ')');
-  document.getElementById('tfootTitheVariance').className  = tVarClass;
-  document.getElementById('tfootTithePct').textContent     = (tPct >= 0 ? '' : '(') + Math.abs(tPct) + '%' + (tPct >= 0 ? '' : ')');
-  document.getElementById('tfootTithePct').className       = tVarClass;
-  document.getElementById('tfootTitheChurches').textContent = tTotalChurches;
-
-  // Populate offerings tfoot totals
-  const oTotal2026 = Object.values(districtOfferings).reduce((s, d) => s + d.y2026, 0);
-  const oTotal2025 = Object.values(districtOfferings).reduce((s, d) => s + d.y2025, 0);
-  const oVariance  = oTotal2026 - oTotal2025;
-  const oPct       = oTotal2025 > 0 ? ((oVariance / oTotal2025) * 100).toFixed(0) : 0;
-  const oVarClass  = oVariance >= 0 ? 'pos' : 'neg';
-  document.getElementById('tfootOffer2026').textContent    = currency.format(oTotal2026);
-  document.getElementById('tfootOffer2025').textContent    = currency.format(oTotal2025);
-  document.getElementById('tfootOfferVariance').textContent = (oVariance >= 0 ? '' : '(') + currency.format(Math.abs(oVariance)) + (oVariance >= 0 ? '' : ')');
-  document.getElementById('tfootOfferVariance').className  = oVarClass;
-  document.getElementById('tfootOfferPct').textContent     = (oPct >= 0 ? '' : '(') + Math.abs(oPct) + '%' + (oPct >= 0 ? '' : ')');
-  document.getElementById('tfootOfferPct').className       = oVarClass;
+  const offerVals = Object.values(districtOfferings);
+  const offerTotal2026 = offerVals.reduce((s, d) => s + d.y2026, 0);
+  const offerTotal2025 = offerVals.reduce((s, d) => s + d.y2025, 0);
+  const offerVariance = offerTotal2026 - offerTotal2025;
+  const offerVariancePct = offerTotal2025 > 0 ? ((offerVariance / offerTotal2025) * 100).toFixed(0) : 0;
+  offeringsFoot.innerHTML = `<tr class="tfoot-total">
+    <td colspan="2">TOTAL OFFERINGS</td>
+    <td>${currency.format(offerTotal2026)}</td>
+    <td>${currency.format(offerTotal2025)}</td>
+    <td class="${offerVariance >= 0 ? 'pos' : 'neg'}">${offerVariance >= 0 ? '' : '('}${currency.format(Math.abs(offerVariance))}${offerVariance >= 0 ? '' : ')'}</td>
+    <td class="${offerVariancePct >= 0 ? 'pos' : 'neg'}">${offerVariancePct >= 0 ? '' : '('}${Math.abs(offerVariancePct)}%${offerVariancePct >= 0 ? '' : ')'}</td>
+  </tr>`;
 }
 
 function setTableTab(tab) {
